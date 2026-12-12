@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Be Nice Coffee - POS &amp; Inventory</title>
+    <style>
+        :root { --primary:#4A3B32; --secondary:#8C6D59; --accent:#D4A373; --bg:#F4F1DE; --card:#fff; --text:#333; --danger:#E07A5F; --success:#81B29A; }
+        body { font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif; background:var(--bg); color:var(--text); margin:0; }
+        .container { max-width:1000px; margin:20px auto; padding:20px; }
+        .card { background:var(--card); padding:20px; border-radius:8px; box-shadow:0 4px 6px rgba(0,0,0,.1); margin-bottom:20px; }
+        h2 { color:var(--primary); margin-top:0; }
+        .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:15px; margin-bottom:20px; }
+        .metric-card { background:var(--primary); color:white; padding:15px; border-radius:8px; text-align:center; }
+        .metric-card.cash-left { background:var(--accent); color:var(--primary); font-weight:bold; }
+        .metric-value { font-size:1.5em; margin:5px 0 0; }
+        table { width:100%; border-collapse:collapse; margin-top:10px; }
+        th,td { text-align:left; padding:12px; border-bottom:1px solid #ddd; }
+        th { background:#f8f9fa; }
+        button { background:var(--secondary); color:white; border:0; padding:10px 15px; border-radius:4px; cursor:pointer; font-size:14px; }
+        button:hover { opacity:.9; }
+        button.btn-danger { background:var(--danger); }
+        input,select { padding:10px; border:1px solid #ccc; border-radius:4px; width:100%; box-sizing:border-box; margin-bottom:10px; }
+        .menu-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:15px; }
+        .menu-item { border:1px solid #ddd; border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+        .menu-item img { width:100%; height:100px; object-fit:cover; }
+        .menu-info { padding:10px; flex-grow:1; }
+        .pin-overlay { position:fixed; inset:0; background:var(--primary); display:flex; justify-content:center; align-items:center; z-index:1000; color:white; }
+        .pin-box { background:white; padding:30px; border-radius:8px; text-align:center; color:var(--text); width:300px; }
+        @media (max-width:600px) { .container { padding:12px; } .card { padding:15px; overflow-x:auto; } }
+    </style>
+</head>
+<body>
+    <div id="pinOverlay" class="pin-overlay">
+        <div class="pin-box">
+            <h2>PIN Akses Be Nice Coffee</h2>
+            <p>Masukkan 4 digit PIN (Default: 1234)</p>
+            <input type="password" id="pinInput" maxlength="4" inputmode="numeric" style="text-align:center;font-size:20px;">
+            <button onclick="checkPin()" style="width:100%;padding:12px;font-size:16px;">Masuk</button>
+            <p id="pinError" style="color:red;margin-top:10px;display:none;">PIN Salah!</p>
+        </div>
+    </div>
+    <div class="container">
+        <h1>Be Nice Coffee Dashboard</h1>
+        <div class="card">
+            <h2>Ringkasan Keuangan</h2>
+            <div class="grid">
+                <div class="metric-card cash-left"><div>Sisa Uang (Kas)</div><div id="metricCashLeft" class="metric-value">Rp0</div></div>
+                <div class="metric-card"><div>Omzet</div><div id="metricRevenue" class="metric-value">Rp0</div></div>
+                <div class="metric-card"><div>Total HPP</div><div id="metricCOGS" class="metric-value">Rp0</div></div>
+                <div class="metric-card"><div>Laba Kotor</div><div id="metricGrossProfit" class="metric-value">Rp0</div></div>
+                <div class="metric-card"><div>Laba Bersih</div><div id="metricNetProfit" class="metric-value">Rp0</div></div>
+            </div>
+        </div>
+        <div class="grid">
+            <div class="card">
+                <h2>Kasir</h2>
+                <div id="menuList" class="menu-grid"></div>
+                <h3 style="margin-top:20px;">Keranjang</h3>
+                <div id="cartList">Belum ada item</div>
+                <p>Total: <strong id="cartTotal">Rp0</strong></p>
+                <button onclick="checkout()" style="width:100%;background:var(--success);">Bayar Sekarang</button>
+            </div>
+            <div>
+                <div class="card">
+                    <h2>Stok Bahan Baku</h2>
+                    <table><thead><tr><th>Bahan</th><th>Stok</th><th>Satuan</th></tr></thead><tbody id="inventoryTable"></tbody></table>
+                </div>
+                <div class="card">
+                    <h2>Catat Pengeluaran</h2>
+                    <input type="text" id="expDesc" placeholder="Keterangan (misal: Beli Biji Kopi)">
+                    <input type="number" id="expAmount" min="1" step="1" placeholder="Jumlah Biaya (Rp)">
+                    <button onclick="addExpense()">Tambah Pengeluaran</button>
+                    <h3 style="margin-top:20px;">Riwayat Pengeluaran</h3>
+                    <table><thead><tr><th>Keterangan</th><th>Jumlah</th><th>Aksi</th></tr></thead><tbody id="expenseTable"></tbody></table>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        const CORRECT_PIN = "1234";
+        let inventory = [
+            { id:1, name:"Biji Kopi (gr)", stock:1000, unit:"gr", costPerUnit:200 },
+            { id:2, name:"Susu (ml)", stock:5000, unit:"ml", costPerUnit:25 },
+            { id:3, name:"Cup (pcs)", stock:100, unit:"pcs", costPerUnit:500 }
+        ];
+        let menu = [
+            { id:1, name:"Americano", price:18000, image:"https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=300", recipe:[{ingredientId:1,qty:15},{ingredientId:3,qty:1}] },
+            { id:2, name:"Café Latte", price:22000, image:"https://images.unsplash.com/photo-1541167760496-1628856ab772?w=300", recipe:[{ingredientId:1,qty:15},{ingredientId:2,qty:120},{ingredientId:3,qty:1}] }
+        ];
+        let cart = [];
+        let expenses = [];
+        let totalRevenue = 0;
+        let totalCOGS = 0;
+        let totalExpenses = 0;
+
+        function checkPin() {
+            const input = document.getElementById("pinInput").value;
+            if (input === CORRECT_PIN) {
+                document.getElementById("pinOverlay").style.display = "none";
+                initApp();
+            } else {
+                document.getElementById("pinError").style.display = "block";
+            }
+        }
+        function initApp() { renderInventory(); renderMenu(); renderExpenses(); renderCart(); updateFinancials(); }
+        function renderInventory() {
+            document.getElementById("inventoryTable").innerHTML = inventory.map(item =>
+                `<tr><td>${item.name}</td><td>${item.stock}</td><td>${item.unit}</td></tr>`
+            ).join("");
+        }
+        function renderMenu() {
+            document.getElementById("menuList").innerHTML = menu.map(item => `
+                <div class="menu-item"><img src="${item.image}" alt="${item.name}"><div class="menu-info">
+                <strong>${item.name}</strong><br>Rp${item.price.toLocaleString()}
+                <button onclick="addToCart(${item.id})" style="margin-top:5px;width:100%;">+</button></div></div>
+            `).join("");
+        }
+        function addToCart(menuId) {
+            const item = menu.find(entry => entry.id === menuId);
+            if (!item) return;
+            const cartItem = cart.find(entry => entry.menu.id === menuId);
+            if (cartItem) cartItem.qty++;
+            else cart.push({ menu:item, qty:1 });
+            renderCart();
+        }
+        function renderCart() {
+            const container = document.getElementById("cartList");
+            if (cart.length === 0) {
+                container.textContent = "Belum ada item";
+                document.getElementById("cartTotal").textContent = "Rp0";
+                return;
+            }
+            container.innerHTML = cart.map((entry, index) => `
+                <div>${entry.menu.name} x${entry.qty} - Rp${(entry.menu.price * entry.qty).toLocaleString()}
+                <button onclick="removeFromCart(${index})" class="btn-danger" style="padding:2px 5px;">x</button></div>
+            `).join("");
+            const total = cart.reduce((sum, entry) => sum + entry.menu.price * entry.qty, 0);
+            document.getElementById("cartTotal").textContent = `Rp${total.toLocaleString()}`;
+        }
+        function removeFromCart(index) { cart.splice(index, 1); renderCart(); }
+        function checkout() {
+            if (cart.length === 0) return;
+            const requiredStock = new Map();
+            for (const { menu:menuItem, qty } of cart) {
+                for (const requirement of menuItem.recipe) {
+                    const ingredient = inventory.find(item => item.id === requirement.ingredientId);
+                    if (!ingredient) { alert("Bahan untuk menu tidak ditemukan."); return; }
+                    const required = requirement.qty * qty;
+                    requiredStock.set(ingredient.id, (requiredStock.get(ingredient.id) || 0) + required);
+                }
+            }
+            for (const [ingredientId, required] of requiredStock) {
+                const ingredient = inventory.find(item => item.id === ingredientId);
+                if (ingredient.stock < required) { alert(`Stok ${ingredient.name} tidak cukup.`); return; }
+            }
+            let transactionRevenue = 0;
+            let transactionCOGS = 0;
+            for (const { menu:menuItem, qty } of cart) {
+                transactionRevenue += menuItem.price * qty;
+                for (const requirement of menuItem.recipe) {
+                    const ingredient = inventory.find(item => item.id === requirement.ingredientId);
+                    const used = requirement.qty * qty;
+                    ingredient.stock -= used;
+                    transactionCOGS += used * ingredient.costPerUnit;
+                }
+            }
+            totalRevenue += transactionRevenue;
+            totalCOGS += transactionCOGS;
+            cart = [];
+            renderCart();
+            renderInventory();
+            updateFinancials();
+            alert("Transaksi Berhasil!");
+        }
+        function addExpense() {
+            const descInput = document.getElementById("expDesc");
+            const amountInput = document.getElementById("expAmount");
+            const desc = descInput.value.trim();
+            const amount = Number(amountInput.value);
+            if (!desc || !Number.isFinite(amount) || amount <= 0) {
+                alert("Masukkan keterangan dan jumlah pengeluaran yang valid.");
+                return;
+            }
+            expenses.push({ id:Date.now(), desc, amount });
+            totalExpenses += amount;
+            descInput.value = "";
+            amountInput.value = "";
+            renderExpenses();
+            updateFinancials();
+        }
+        function deleteExpense(id) {
+            const index = expenses.findIndex(expense => expense.id === id);
+            if (index !== -1) {
+                totalExpenses -= expenses[index].amount;
+                expenses.splice(index, 1);
+                renderExpenses();
+                updateFinancials();
+            }
+        }
+        function renderExpenses() {
+            const tbody = document.getElementById("expenseTable");
+            tbody.replaceChildren();
+            for (const expense of expenses) {
+                const row = document.createElement("tr");
+                const descCell = document.createElement("td");
+                const amountCell = document.createElement("td");
+                const actionCell = document.createElement("td");
+                const deleteButton = document.createElement("button");
+                descCell.textContent = expense.desc;
+                amountCell.textContent = `Rp${expense.amount.toLocaleString()}`;
+                deleteButton.textContent = "Hapus";
+                deleteButton.className = "btn-danger";
+                deleteButton.addEventListener("click", () => deleteExpense(expense.id));
+                actionCell.append(deleteButton);
+                row.append(descCell, amountCell, actionCell);
+                tbody.append(row);
+            }
+        }
+        function updateFinancials() {
+            const grossProfit = totalRevenue - totalCOGS;
+            const netProfit = grossProfit - totalExpenses;
+            const cashLeft = totalRevenue - totalExpenses;
+            document.getElementById("metricRevenue").textContent = `Rp${totalRevenue.toLocaleString()}`;
+            document.getElementById("metricCOGS").textContent = `Rp${totalCOGS.toLocaleString()}`;
+            document.getElementById("metricGrossProfit").textContent = `Rp${grossProfit.toLocaleString()}`;
+            document.getElementById("metricNetProfit").textContent = `Rp${netProfit.toLocaleString()}`;
+            document.getElementById("metricCashLeft").textContent = `Rp${cashLeft.toLocaleString()}`;
+        }
+    </script>
+</body>
+</html>
